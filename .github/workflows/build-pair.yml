@@ -1,0 +1,62 @@
+name: build-pair
+
+on:
+    workflow_dispatch:
+        inputs:
+            pr:
+                description: PR number
+                default: "340863"
+
+jobs:
+    build:
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - name: client-darwin-arm64
+                      os: macos-14
+                      task: vscode-darwin-arm64-min
+                      out: VSCode-darwin-arm64
+                    - name: server-linux-x64
+                      os: ubuntu-22.04
+                      task: vscode-reh-linux-x64-min
+                      out: vscode-reh-linux-x64
+        runs-on: ${{ matrix.os }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  repository: microsoft/vscode
+                  ref: refs/pull/${{ inputs.pr }}/head
+
+            - uses: pnpm/action-setup@v4
+
+            - uses: actions/setup-node@v4
+              with:
+                  node-version-file: .nvmrc
+
+            - if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y pkg-config libx11-dev libxkbfile-dev libsecret-1-dev libkrb5-dev
+
+            - if: runner.os == 'macOS'
+              run: python3 -m pip install setuptools --break-system-packages
+
+            - run: pnpm install
+
+            - run: npm run gulp ${{ matrix.task }}
+              env:
+                  NODE_OPTIONS: --max-old-space-size=8192
+
+            - id: pack
+              run: |
+                  echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+                  git rev-parse HEAD > commit.txt
+                  tar -czf ${{ matrix.name }}.tar.gz -C .. ${{ matrix.out }}
+
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: ${{ matrix.name }}
+                  path: |
+                      ${{ matrix.name }}.tar.gz
+                      commit.txt
