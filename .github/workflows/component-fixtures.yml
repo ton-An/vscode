@@ -29,8 +29,7 @@ jobs:
       contents: read
       # Finds and downloads the workspace image (see .github/workflows/workspace_image/README.md)
       actions: read
-    # The merge queue and the pull requests to release branches run on dedicated runners, like pr.yml (see the comment at the top of its jobs)
-    runs-on: &runner ${{ (github.event_name == 'merge_group' || startsWith(github.base_ref, 'release/')) && 'vscode-large-runners-ubuntu-8-core-merge-queue' || 'vscode-large-runners-ubuntu-8-core' }}
+    runs-on: &runner ubuntu-24.04
     steps:
       # The jobs start from a workspace image of main, like the test jobs of pr.yml (see
       # .github/workflows/workspace_image/README.md): its dependencies are installed, and its .git

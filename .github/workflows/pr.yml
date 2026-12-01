@@ -32,22 +32,11 @@ jobs:
   # Windows unit tests ("Windows / Electron-Unit (electron)", "Windows / Electron-Unit (node)"
   # and "Windows / Browser-Unit"): they finish within the time of the Linux jobs, and catch
   # Windows path bugs before the merge queue. Pull requests to release branches, which have
-  # no merge queue, run them too. The merge queue and the pull
-  # requests to release branches run every job on dedicated runners, so that the pull
-  # requests to main cannot hold up the merges:
-  #
-  # |         | Pull requests to main               | Merge queue, pull requests to release branches  |
-  # | ------- | ----------------------------------- | ----------------------------------------------- |
-  # | Linux   | vscode-large-runners-ubuntu-8-core  | vscode-large-runners-ubuntu-8-core-merge-queue  |
-  # | Windows | vscode-large-runners-windows-8-core | vscode-large-runners-windows-8-core-merge-queue |
-  #
-  # Each job picks its runner with the expression of *linux-runner (on Detect Changes)
-  # or *windows-runner (on the Windows test jobs), and passes it on to the reusable test
-  # workflows. The dedicated runners need the image and size of the other runners, so
-  # that the workspace images work on them (see
-  # .github/workflows/workspace_image/README.md). Windows / Electron-Smoke (WSL) runs on
-  # its 1ES pool in either case. .github/rulesets/main-merge-queue.json configures the
-  # merge queue.
+  # no merge queue, run them too. Jobs use standard GitHub-hosted runners: *linux-runner
+  # and *windows-runner are also passed to the reusable test workflows. Workspace image
+  # producers and consumers use the same runner images (see
+  # .github/workflows/workspace_image/README.md). .github/rulesets/main-merge-queue.json
+  # configures the merge queue.
   #
   # Lists the files changed by the pull request, or in the merge queue by the merge group, so that
   # jobs can skip checks the changes cannot affect (see .github/actions/detect-changes/detect.ts).
@@ -62,7 +51,7 @@ jobs:
   # job: the Ripple job reports a broken ripple.
   changes:
     name: Detect Changes
-    runs-on: &linux-runner ${{ (github.event_name == 'merge_group' || startsWith(github.base_ref, 'release/')) && 'vscode-large-runners-ubuntu-8-core-merge-queue' || 'vscode-large-runners-ubuntu-8-core' }}
+    runs-on: &linux-runner ubuntu-24.04
     permissions:
       contents: read
       pull-requests: read
@@ -785,7 +774,7 @@ jobs:
       # Pull requests to release branches find no images of their branch, and install everything. The
       # merge queue, which has no base_ref, uses the images of main.
       workspace_image_branch: ${{ github.base_ref || 'main' }}
-      runner: &windows-runner ${{ (github.event_name == 'merge_group' || startsWith(github.base_ref, 'release/')) && 'vscode-large-runners-windows-8-core-merge-queue' || 'vscode-large-runners-windows-8-core' }}
+      runner: &windows-runner windows-2022
 
   copilot-check-test-cache:
     name: Copilot - Check Test Cache
@@ -1107,7 +1096,7 @@ jobs:
   #   name: chat-lib - Test (macOS)
   #   needs: changes
   #   if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.copilot == 'true') }}
-  #   runs-on: vscode-large-runners-macos-5-core-0
+  #   runs-on: macos-15
   #   timeout-minutes: 30
   #   permissions:
   #     contents: read

@@ -46,9 +46,9 @@ on:
         type: string
         default: main
       runner:
-        description: The runner of the jobs except Electron-Smoke (WSL), which runs on its 1ES pool. The merge queue and the pull requests to release branches pass dedicated runners (see the top of pr.yml)
+        description: The runner of the jobs except Electron-Smoke (WSL), which uses windows-2022
         type: string
-        default: vscode-large-runners-windows-8-core
+        default: windows-2022
 
 permissions:
   contents: read
@@ -155,9 +155,8 @@ jobs:
       # extracting node_modules, takes twice as long as on the 1ES runners' temporary disk. A Dev Drive in
       # a VHDX on the same disk is faster than both. It is mounted at the parent of the workspace, so that
       # the workspace keeps its path and is an ordinary, empty folder for actions/checkout, which cannot
-      # clear the root of a volume. The WSL smoke test job runs on the 1ES pool (see the runs-on of
-      # electron-smoke-wsl), and WSL cannot open folders on a volume that is mounted in a folder of drive C:
-      # anyway.
+      # clear the root of a volume. The WSL smoke test job keeps its workspace on drive C: because WSL
+      # cannot open folders on a volume that is mounted in a folder of drive C:.
       - name: Move the workspace to a Dev Drive
         if: ${{ steps.image.outputs.used != 'true' && env.WSL_SMOKE_TESTS != 'true' }}
         shell: pwsh
@@ -804,15 +803,14 @@ jobs:
   # while WSL2 provisions a distribution (https://github.com/actions/runner-images/issues/14938): the
   # step timeout never fires, no log is kept, and the job only fails when GitHub notices that it lost
   # the runner, about 45 minutes later. That happened in 3 of about 90 runs of the WSL smoke tests on
-  # the larger runners, and in none of about 740 on the 1ES pool, so this job runs on the 1ES pool.
-  # JobId must be unique per job.
+  # the larger runners, and in none of about 740 on the upstream 1ES pool.
   electron-smoke-wsl:
     name: Electron-Smoke (WSL)
     # This job does not download workspace images from other workflow runs.
     permissions:
       contents: read
     if: ${{ inputs.electron_smoke_affected }}
-    runs-on: [ self-hosted, 1ES.Pool=1es-vscode-oss-windows-2022-x64, "JobId=windows-test-wsl-smoke-${{ github.run_id }}-${{ github.run_number }}-${{ github.run_attempt }}" ]
+    runs-on: windows-2022
     env:
       ARTIFACT_NAME: electron-smoke-wsl
       ELECTRON_TESTS: 'true'
