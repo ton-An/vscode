@@ -6,22 +6,57 @@ on:
             pr:
                 description: PR number
                 default: "340863"
+            mac_runner:
+                description: macOS runner label
+                default: macos-15
+
+env:
+    FORK: ton-An/vscode
 
 jobs:
-    build:
-        strategy:
-            fail-fast: false
-            matrix:
-                include:
-                    - name: client-darwin-arm64
-                      os: macos-latest
-                      task: vscode-darwin-arm64-min
-                      out: VSCode-darwin-arm64
-                    - name: server-linux-x64
-                      os: ubuntu-22.04
-                      task: vscode-reh-linux-x64-min
-                      out: vscode-reh-linux-x64
-        runs-on: ${{ matrix.os }}
+    cli:
+        runs-on: ubuntu-22.04-arm
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  repository: microsoft/vscode
+                  ref: refs/pull/${{ inputs.pr }}/head
+
+            - run: |
+                  sudo apt-get update
+                  sudo apt-get install -y pkg-config libssl-dev
+
+            - name: Build CLI
+              working-directory: cli
+              env:
+                  VSCODE_CLI_QUALITY: insider
+                  VSCODE_CLI_VERSION: 0.0.0-pr${{ inputs.pr }}
+                  VSCODE_CLI_SERVER_DATA_FOLDER_NAME: .vscode-server-oss
+              run: |
+                  export VSCODE_CLI_COMMIT=$(git rev-parse HEAD)
+                  if grep -q 'vendored-openssl' Cargo.toml; then
+                    cargo build --release --features vendored-openssl
+                  else
+                    cargo build --release
+                  fi
+
+            - name: Publish CLI release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  COMMIT=$(git rev-parse HEAD)
+                  tar -czf cli-linux-arm64-insider.tar.gz -C cli/target/release code
+                  tar -tzf cli-linux-arm64-insider.tar.gz
+                  gh release create "cli-$COMMIT" cli-linux-arm64-insider.tar.gz \
+                    --repo "$FORK" --target ${{ github.sha }} \
+                    --title "cli-$COMMIT" --notes "CLI for $COMMIT" \
+                  || gh release upload "cli-$COMMIT" cli-linux-arm64-insider.tar.gz \
+                    --repo "$FORK" --clobber
+
+    client:
+        runs-on: ${{ inputs.mac_runner }}
         steps:
             - uses: actions/checkout@v4
               with:
@@ -34,57 +69,40 @@ jobs:
               with:
                   node-version-file: .nvmrc
 
-            - if: runner.os == 'Linux'
-              run: |
-                  sudo apt-get update
-                  sudo apt-get install -y pkg-config libx11-dev libxkbfile-dev libsecret-1-dev libkrb5-dev
+            - run: python3 -m pip install setuptools --break-system-packages
 
-            - if: runner.os == 'macOS'
-              run: python3 -m pip install setuptools --break-system-packages
-
-            - name: Bake server download URL into client
-              if: runner.os == 'macOS'
+            - name: Point CLI download at fork
               run: |
-                  COMMIT=$(git rev-parse HEAD)
-                  URL="https://github.com/${{ github.repository }}/releases/download/pair-$COMMIT/server-linux-x64.tar.gz"
-                  jq --arg u "$URL" '.serverDownloadUrlTemplate = $u' product.json > product.tmp
-                  mv product.tmp product.json
-                  grep serverDownloadUrlTemplate product.json
+                  python3 - <<'PY'
+                  p = 'src/vs/platform/agentHost/node/sshRemoteAgentHostHelpers.ts'
+                  s = open(p).read()
+                  s = s.replace(
+                      "const base = 'https://update.code.visualstudio.com';",
+                      "const base = 'https://github.com/ton-An/vscode/releases/download';")
+                  s = s.replace(
+                      "return `${base}/commit:${c}/${artifact}/${quality}`;",
+                      "return `${base}/cli-${c}/${artifact}-${quality}.tar.gz`;")
+                  s = s.replace(
+                      "return `${base}/latest/${artifact}/${quality}`;",
+                      "return `${base}/cli-latest/${artifact}-${quality}.tar.gz`;")
+                  assert 'releases/download' in s and 'cli-${c}' in s
+                  open(p, 'w').write(s)
+                  PY
+                  git diff --stat
 
             - run: pnpm install
 
-            - run: npm run gulp ${{ matrix.task }}
+            - run: npm run gulp vscode-darwin-arm64-min
               env:
                   NODE_OPTIONS: --max-old-space-size=8192
 
-            - id: pack
-              run: |
+            - run: |
                   git rev-parse HEAD > commit.txt
-                  tar -czf ${{ matrix.name }}.tar.gz -C .. ${{ matrix.out }}
+                  tar -czf client-darwin-arm64.tar.gz -C .. VSCode-darwin-arm64
 
             - uses: actions/upload-artifact@v4
               with:
-                  name: ${{ matrix.name }}
+                  name: client-darwin-arm64
                   path: |
-                      ${{ matrix.name }}.tar.gz
+                      client-darwin-arm64.tar.gz
                       commit.txt
-
-    release:
-        needs: build
-        runs-on: ubuntu-latest
-        permissions:
-            contents: write
-        steps:
-            - uses: actions/download-artifact@v4
-              with:
-                  name: server-linux-x64
-                  path: s
-            - env:
-                  GH_TOKEN: ${{ github.token }}
-              run: |
-                  COMMIT=$(cat s/commit.txt)
-                  gh release create "pair-$COMMIT" s/server-linux-x64.tar.gz \
-                    --repo ${{ github.repository }} \
-                    --target ${{ github.sha }} \
-                    --title "pair-$COMMIT" \
-                    --notes "Server build for $COMMIT"
