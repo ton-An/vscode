@@ -42,6 +42,15 @@ jobs:
             - if: runner.os == 'macOS'
               run: python3 -m pip install setuptools --break-system-packages
 
+            - name: Bake server download URL into client
+              if: runner.os == 'macOS'
+              run: |
+                  COMMIT=$(git rev-parse HEAD)
+                  URL="https://github.com/${{ github.repository }}/releases/download/pair-$COMMIT/server-linux-x64.tar.gz"
+                  jq --arg u "$URL" '.serverDownloadUrlTemplate = $u' product.json > product.tmp
+                  mv product.tmp product.json
+                  grep serverDownloadUrlTemplate product.json
+
             - run: pnpm install
 
             - run: npm run gulp ${{ matrix.task }}
@@ -50,7 +59,6 @@ jobs:
 
             - id: pack
               run: |
-                  echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
                   git rev-parse HEAD > commit.txt
                   tar -czf ${{ matrix.name }}.tar.gz -C .. ${{ matrix.out }}
 
@@ -60,3 +68,23 @@ jobs:
                   path: |
                       ${{ matrix.name }}.tar.gz
                       commit.txt
+
+    release:
+        needs: build
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/download-artifact@v4
+              with:
+                  name: server-linux-x64
+                  path: s
+            - env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  COMMIT=$(cat s/commit.txt)
+                  gh release create "pair-$COMMIT" s/server-linux-x64.tar.gz \
+                    --repo ${{ github.repository }} \
+                    --target ${{ github.sha }} \
+                    --title "pair-$COMMIT" \
+                    --notes "Server build for $COMMIT"
