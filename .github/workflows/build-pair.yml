@@ -9,27 +9,48 @@ on:
             mac_runner:
                 description: macOS runner label
                 default: macos-15
+            build_cli:
+                type: boolean
+                default: true
+            build_server:
+                type: boolean
+                default: true
+            build_client:
+                type: boolean
+                default: false
 
 env:
     FORK: ton-An/vscode
 
 jobs:
     cli:
+        if: ${{ inputs.build_cli }}
         runs-on: ubuntu-22.04-arm
         permissions:
             contents: write
         steps:
             - uses: actions/checkout@v4
               with:
+                  path: ci
+
+            - uses: actions/checkout@v4
+              with:
                   repository: microsoft/vscode
                   ref: refs/pull/${{ inputs.pr }}/head
+                  path: src
 
             - run: |
                   sudo apt-get update
                   sudo apt-get install -y pkg-config libssl-dev
 
+            - name: Point server download at fork
+              working-directory: src
+              run: |
+                  python3 ../ci/.github/scripts/patch_cli.py
+                  git diff --stat
+
             - name: Build CLI
-              working-directory: cli
+              working-directory: src/cli
               env:
                   VSCODE_CLI_QUALITY: insider
                   VSCODE_CLI_VERSION: 0.0.0-pr${{ inputs.pr }}
@@ -43,6 +64,7 @@ jobs:
                   fi
 
             - name: Publish CLI release
+              working-directory: src
               env:
                   GH_TOKEN: ${{ github.token }}
               run: |
@@ -55,8 +77,11 @@ jobs:
                   || gh release upload "cli-$COMMIT" cli-linux-arm64-insider.tar.gz \
                     --repo "$FORK" --clobber
 
-    client:
-        runs-on: ${{ inputs.mac_runner }}
+    server:
+        if: ${{ inputs.build_server }}
+        runs-on: ubuntu-22.04-arm
+        permissions:
+            contents: write
         steps:
             - uses: actions/checkout@v4
               with:
@@ -69,34 +94,72 @@ jobs:
               with:
                   node-version-file: .nvmrc
 
-            - run: python3 -m pip install setuptools --break-system-packages
-
-            - name: Point CLI download at fork
-              run: |
-                  python3 - <<'PY'
-                  p = 'src/vs/platform/agentHost/node/sshRemoteAgentHostHelpers.ts'
-                  s = open(p).read()
-                  s = s.replace(
-                      "const base = 'https://update.code.visualstudio.com';",
-                      "const base = 'https://github.com/ton-An/vscode/releases/download';")
-                  s = s.replace(
-                      "return `${base}/commit:${c}/${artifact}/${quality}`;",
-                      "return `${base}/cli-${c}/${artifact}-${quality}.tar.gz`;")
-                  s = s.replace(
-                      "return `${base}/latest/${artifact}/${quality}`;",
-                      "return `${base}/cli-latest/${artifact}-${quality}.tar.gz`;")
-                  assert 'releases/download' in s and 'cli-${c}' in s
-                  open(p, 'w').write(s)
-                  PY
-                  git diff --stat
+            - run: |
+                  sudo apt-get update
+                  sudo apt-get install -y pkg-config libx11-dev libxkbfile-dev libsecret-1-dev libkrb5-dev
 
             - run: pnpm install
 
-            - run: npm run gulp vscode-darwin-arm64-min
+            - run: npm run gulp vscode-reh-linux-arm64-min
               env:
                   NODE_OPTIONS: --max-old-space-size=8192
 
-            - run: |
+            - name: Publish server release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  COMMIT=$(git rev-parse HEAD)
+                  tar -czf server-linux-arm64.tar.gz -C .. vscode-reh-linux-arm64
+                  tar -tzf server-linux-arm64.tar.gz | head -10
+                  gh release create "server-$COMMIT" server-linux-arm64.tar.gz \
+                    --repo "$FORK" --target ${{ github.sha }} \
+                    --title "server-$COMMIT" --notes "Server for $COMMIT" \
+                  || gh release upload "server-$COMMIT" server-linux-arm64.tar.gz \
+                    --repo "$FORK" --clobber
+
+    client:
+        if: ${{ inputs.build_client }}
+        runs-on: ${{ inputs.mac_runner }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  path: ci
+
+            - uses: actions/checkout@v4
+              with:
+                  repository: microsoft/vscode
+                  ref: refs/pull/${{ inputs.pr }}/head
+                  path: src
+
+            - uses: pnpm/action-setup@v4
+              with:
+                  package_json_file: src/package.json
+
+            - uses: actions/setup-node@v4
+              with:
+                  node-version-file: src/.nvmrc
+
+            - run: python3 -m pip install setuptools --break-system-packages
+
+            - name: Point CLI download at fork
+              working-directory: src
+              run: |
+                  python3 ../ci/.github/scripts/patch_client.py
+                  git diff --stat
+
+            - name: Install
+              working-directory: src
+              run: pnpm install
+
+            - name: Build client
+              working-directory: src
+              env:
+                  NODE_OPTIONS: --max-old-space-size=8192
+              run: npm run gulp vscode-darwin-arm64-min
+
+            - name: Pack
+              working-directory: src
+              run: |
                   git rev-parse HEAD > commit.txt
                   tar -czf client-darwin-arm64.tar.gz -C .. VSCode-darwin-arm64
 
@@ -104,5 +167,5 @@ jobs:
               with:
                   name: client-darwin-arm64
                   path: |
-                      client-darwin-arm64.tar.gz
-                      commit.txt
+                      src/client-darwin-arm64.tar.gz
+                      src/commit.txt
