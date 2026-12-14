@@ -155,6 +155,7 @@ jobs:
               working-directory: src
               env:
                   NODE_OPTIONS: --max-old-space-size=8192
+                  GITHUB_TOKEN: ${{ github.token }}
               run: npm run gulp vscode-darwin-arm64-min
 
             - name: Pack
