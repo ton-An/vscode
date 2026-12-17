@@ -6,6 +6,14 @@ on:
             pr:
                 description: PR number
                 default: "340863"
+            ref:
+                description: Exact commit to build (empty = latest commit of the PR)
+                default: ""
+            arch:
+                description: Linux CPU type for the CLI and server
+                type: choice
+                options: [both, x64, arm64]
+                default: both
             mac_runner:
                 description: macOS runner label
                 default: macos-15
@@ -25,7 +33,11 @@ env:
 jobs:
     cli:
         if: ${{ inputs.build_cli }}
-        runs-on: ubuntu-22.04-arm
+        runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
+        strategy:
+            fail-fast: false
+            matrix:
+                arch: ${{ fromJSON(inputs.arch == 'both' && '["x64","arm64"]' || format('["{0}"]', inputs.arch)) }}
         permissions:
             contents: write
         steps:
@@ -36,7 +48,7 @@ jobs:
             - uses: actions/checkout@v4
               with:
                   repository: microsoft/vscode
-                  ref: refs/pull/${{ inputs.pr }}/head
+                  ref: ${{ inputs.ref || format('refs/pull/{0}/head', inputs.pr) }}
                   path: src
 
             - run: |
@@ -69,24 +81,28 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
               run: |
                   COMMIT=$(git rev-parse HEAD)
-                  tar -czf cli-linux-arm64-insider.tar.gz -C cli/target/release code
-                  tar -tzf cli-linux-arm64-insider.tar.gz
-                  gh release create "cli-$COMMIT" cli-linux-arm64-insider.tar.gz \
+                  tar -czf cli-linux-${{ matrix.arch }}-insider.tar.gz -C cli/target/release code
+                  tar -tzf cli-linux-${{ matrix.arch }}-insider.tar.gz
+                  gh release create "cli-$COMMIT" cli-linux-${{ matrix.arch }}-insider.tar.gz \
                     --repo "$FORK" --target ${{ github.sha }} \
                     --title "cli-$COMMIT" --notes "CLI for $COMMIT" \
-                  || gh release upload "cli-$COMMIT" cli-linux-arm64-insider.tar.gz \
+                  || gh release upload "cli-$COMMIT" cli-linux-${{ matrix.arch }}-insider.tar.gz \
                     --repo "$FORK" --clobber
 
     server:
         if: ${{ inputs.build_server }}
-        runs-on: ubuntu-22.04-arm
+        runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
+        strategy:
+            fail-fast: false
+            matrix:
+                arch: ${{ fromJSON(inputs.arch == 'both' && '["x64","arm64"]' || format('["{0}"]', inputs.arch)) }}
         permissions:
             contents: write
         steps:
             - uses: actions/checkout@v4
               with:
                   repository: microsoft/vscode
-                  ref: refs/pull/${{ inputs.pr }}/head
+                  ref: ${{ inputs.ref || format('refs/pull/{0}/head', inputs.pr) }}
 
             - uses: pnpm/action-setup@v4
 
@@ -100,7 +116,7 @@ jobs:
 
             - run: pnpm install
 
-            - run: npm run gulp vscode-reh-linux-arm64-min
+            - run: npm run gulp vscode-reh-linux-${{ matrix.arch }}-min
               env:
                   NODE_OPTIONS: --max-old-space-size=8192
 
@@ -109,12 +125,12 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
               run: |
                   COMMIT=$(git rev-parse HEAD)
-                  tar -czf server-linux-arm64.tar.gz -C .. vscode-reh-linux-arm64
-                  tar -tzf server-linux-arm64.tar.gz | head -10
-                  gh release create "server-$COMMIT" server-linux-arm64.tar.gz \
+                  tar -czf server-linux-${{ matrix.arch }}.tar.gz -C .. vscode-reh-linux-${{ matrix.arch }}
+                  tar -tzf server-linux-${{ matrix.arch }}.tar.gz | head -10
+                  gh release create "server-$COMMIT" server-linux-${{ matrix.arch }}.tar.gz \
                     --repo "$FORK" --target ${{ github.sha }} \
                     --title "server-$COMMIT" --notes "Server for $COMMIT" \
-                  || gh release upload "server-$COMMIT" server-linux-arm64.tar.gz \
+                  || gh release upload "server-$COMMIT" server-linux-${{ matrix.arch }}.tar.gz \
                     --repo "$FORK" --clobber
 
     client:
@@ -128,7 +144,7 @@ jobs:
             - uses: actions/checkout@v4
               with:
                   repository: microsoft/vscode
-                  ref: refs/pull/${{ inputs.pr }}/head
+                  ref: ${{ inputs.ref || format('refs/pull/{0}/head', inputs.pr) }}
                   path: src
 
             - uses: pnpm/action-setup@v4
